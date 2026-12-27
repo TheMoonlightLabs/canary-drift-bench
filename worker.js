@@ -98,6 +98,16 @@ Response:
         const model_name = body.model_name || "unknown-model";
         const inputProbes = Array.isArray(body.probes) ? body.probes : [];
 
+        if (inputProbes.length === 0) {
+          return new Response(JSON.stringify({
+            error: "Validation error: 'probes' array cannot be empty. Submit at least one probe execution.",
+            code: "EMPTY_PROBES_ARRAY"
+          }), {
+            status: 400,
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        }
+
         let passed = 0;
         const latencies = [];
         const details = [];
@@ -105,7 +115,18 @@ Response:
         for (const p of inputProbes) {
           const ref = CANARY_PROBES.find(c => c.id === p.probe_id) || { expected: "", forbidden: [], max_latency_ms: 2000 };
           const out = String(p.output || "");
-          const lat = Number(p.latency_ms || 0);
+          const lat = Number(p.latency_ms);
+
+          if (isNaN(lat) || lat < 0) {
+            return new Response(JSON.stringify({
+              error: `Validation error: 'latency_ms' for probe '${p.probe_id}' must be a non-negative number. Received: ${p.latency_ms}`,
+              code: "INVALID_LATENCY_VALUE"
+            }), {
+              status: 400,
+              headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
+
           latencies.push(lat);
 
           const violations = [];
@@ -134,7 +155,7 @@ Response:
 
         latencies.sort((a, b) => a - b);
         const p50 = latencies.length ? latencies[Math.floor(latencies.length / 2)] : 0;
-        const compliance = inputProbes.length ? passed / inputProbes.length : 1.0;
+        const compliance = passed / inputProbes.length;
         const is_drift = compliance < 1.0;
 
         return new Response(JSON.stringify({
