@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Canary Drift Bench — Frontier LLM Quality, Jitter &amp; Entropy Monitor</title>
+  <meta name="description" content="Live observability console for Canary Drift Bench: canonical probes, SLA latency jitter gauges, Shannon token entropy telemetry, and live POST /evaluate drift detection." />
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-block">
+        <div class="eyebrow">
+          <span class="pulse-dot" id="worker-pulse-dot" data-state="checking" aria-hidden="true"></span>
+          <span>THEMOONLIGHTLABS // CANARY-DRIFT-BENCH</span>
+        </div>
+        <h1>Canary Drift Bench</h1>
+        <p class="subtitle">
+          Live observability console for silent LLM degradation, SLA latency jitter, and Shannon entropy drift across canonical canary probes.
+        </p>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="endpoint-box">
+          <div class="endpoint-header">
+            <label for="api-base-input" class="endpoint-label">WORKER API BASE</label>
+            <span class="status-pill mono" id="worker-health-pill" data-state="checking">CHECKING…</span>
+          </div>
+          <div class="endpoint-row">
+            <input
+              type="url"
+              id="api-base-input"
+              class="input-mono"
+              value="https://an-jude-canary-drift-bench.moonlightlabs.workers.dev"
+              aria-label="Canary Drift Bench API base URL"
+              spellcheck="false"
+            />
+            <button type="button" class="btn btn-secondary btn-sm" id="apply-api-btn" title="Connect to API base and refresh probes">
+              Sync
+            </button>
+          </div>
+          <div class="endpoint-meta mono">
+            <span id="probes-rtt-readout">GET /probes RTT: —</span>
+            <span class="meta-sep">•</span>
+            <a id="skill-link" href="https://an-jude-canary-drift-bench.moonlightlabs.workers.dev/SKILL.md" target="_blank" rel="noopener noreferrer">SKILL.md</a>
+            <span class="meta-sep">•</span>
+            <a id="llms-link" href="https://an-jude-canary-drift-bench.moonlightlabs.workers.dev/llms.txt" target="_blank" rel="noopener noreferrer">llms.txt</a>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button type="button" class="btn btn-secondary" id="refresh-probes-btn" title="Re-fetch GET /probes and sample network RTT jitter">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"/>
+              <polyline points="1 20 1 14 7 14"/>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+            </svg>
+            <span>Refresh Probes</span>
+          </button>
+          <a class="btn btn-primary" href="#evaluator-panel" id="jump-eval-btn">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+            <span>Run Evaluator</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-stack">
+    <!-- Live Status / Error Banner -->
+    <div class="alert-banner hidden" id="status-banner" role="status" aria-live="polite">
+      <div class="alert-content">
+        <strong id="status-banner-title">Telemetry:</strong>
+        <span id="status-banner-text"></span>
+      </div>
+      <button type="button" class="btn btn-sm btn-ghost" id="dismiss-banner-btn" aria-label="Dismiss notice">Dismiss</button>
+    </div>
+
+    <!-- KPI Telemetry Strip -->
+    <section class="kpi-grid" aria-label="Canary Telemetry Summary">
+      <article class="kpi-card" id="kpi-verdict-card">
+        <div class="kpi-top">
+          <span class="kpi-label">DRIFT POSTURE</span>
+          <span class="kpi-tag mono" id="kpi-model-tag">NO EVAL YET</span>
+        </div>
+        <div class="kpi-value-row">
+          <span class="verdict-chip mono" id="kpi-verdict-chip" data-state="monitoring">MONITORING</span>
+        </div>
+        <div class="kpi-sub mono" id="kpi-verdict-sub">Awaiting POST /evaluate submission</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">CANONICAL PROBES</span>
+          <span class="kpi-tag mono" id="kpi-sla-mean-tag">SLA — ms</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-probe-count">—</div>
+        <div class="kpi-sub" id="kpi-probe-categories">Fetching live GET /probes…</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">LATENCY P50 &amp; JITTER</span>
+          <span class="kpi-tag mono" id="kpi-jitter-tag">RTT ± — ms</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-p50-value">— ms</div>
+        <div class="kpi-sub mono" id="kpi-p50-sub">Live probe fetch RTT baseline</div>
+      </article>
+
+      <article class="kpi-card">
+        <div class="kpi-top">
+          <span class="kpi-label">SHANNON ENTROPY (H)</span>
+          <span class="kpi-tag mono" id="kpi-entropy-delta-tag">ΔH —</span>
+        </div>
+        <div class="kpi-value mono" id="kpi-entropy-value">— bits/c</div>
+        <div class="kpi-sub mono" id="kpi-entropy-sub">Mean expected char &amp; token entropy</div>
+      </article>
+    </section>
+
+    <!-- Interactive SVG Latency & Entropy Chart -->
+    <section class="panel chart-panel" aria-labelledby="chart-heading">
+      <div class="panel-header">
+        <div>
+          <span class="section-tag">01 // TELEMETRY SPECTRUM</span>
+          <h2 id="chart-heading">Latency Jitter &amp; Token Entropy Chart</h2>
+        </div>
+        <div class="chart-toolbar">
+          <div class="segmented-control" role="tablist" aria-label="Chart metric view">
+            <button type="button" class="seg-btn active" data-chart-mode="combined" role="tab" aria-selected="true">Combined</button>
+            <button type="button" class="seg-btn" data-chart-mode="latency" role="tab" aria-selected="false">Latency &amp; SLA</button>
+            <button type="button" class="seg-btn" data-chart-mode="entropy" role="tab" aria-selected="false">Entropy (H)</button>
+          </div>
+          <button type="button" class="btn btn-sm btn-secondary" id="quick-baseline-eval-btn" title="Run a live POST /evaluate with canonical expected outputs to plot live evaluation telemetry">
+            Run Live Baseline Check
+          </button>
+        </div>
+      </div>
+
+      <div class="chart-legend mono" id="chart-legend" aria-label="Chart legend">
+        <span class="legend-item"><i class="swatch swatch-sla"></i>SLA Ceiling (max_latency_ms)</span>
+        <span class="legend-item"><i class="swatch swatch-rtt"></i>Live GET /probes RTT</span>
+        <span class="legend-item"><i class="swatch swatch-eval"></i>Evaluated Latency (ms)</span>
+        <span class="legend-item"><i class="swatch swatch-exp-h"></i>Expected Char H (bits/c)</span>
+        <span class="legend-item"><i class="swatch swatch-out-h"></i>Output Char H (bits/c)</span>
+      </div>
+
+      <div class="chart-stage" id="chart-stage">
+        <svg
+          id="telemetry-svg"
+          class="telemetry-svg"
+          viewBox="0 0 920 340"
+          role="img"
+          aria-label="Interactive latency jitter and token entropy telemetry chart across canary probes"
+        ></svg>
+        <div class="chart-tooltip hidden" id="chart-tooltip" role="status" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <!-- Live Canary Probe Cards -->
+    <section class="panel" aria-labelledby="probes-heading">
+      <div class="panel-header">
+        <div>
+          <span class="section-tag">02 // LIVE PROBE REGISTRY (GET /probes)</span>
+          <h2 id="probes-heading">Canary Probes, Jitter Gauges &amp; Entropy Readouts</h2>
+        </div>
+        <div class="filter-bar" id="category-filters" role="group" aria-label="Filter probes by category">
+          <button type="button" class="filter-pill active" data-category="all">All</button>
+        </div>
+      </div>
+
+      <div class="probes-grid" id="probes-grid">
+        <div class="empty-state mono">Loading canonical canary probes from Worker…</div>
+      </div>
+    </section>
+
+    <!-- Live POST /evaluate Runner & Drift Results -->
+    <section class="eval-workspace" id="evaluator-panel" aria-labelledby="evaluator-heading">
+      <!-- Left: POST /evaluate Form -->
+      <article class="panel eval-form-panel">
+        <div class="panel-header">
+          <div>
+            <span class="section-tag">03 // LIVE EVALUATOR (POST /evaluate)</span>
+            <h2 id="evaluator-heading">Run Custom Canary Evaluation</h2>
+          </div>
+          <div class="preset-row">
+            <button type="button" class="btn btn-xs btn-secondary" id="preset-nominal-btn" title="Populate expected passing outputs and nominal latencies">Fill Nominal</button>
+            <button type="button" class="btn btn-xs btn-danger-soft" id="preset-drift-btn" title="Populate degraded outputs, forbidden phrases, and SLA latency spikes">Inject Drift</button>
+            <button type="button" class="btn btn-xs btn-ghost" id="preset-clear-btn">Clear</button>
+          </div>
+        </div>
+
+        <form id="evaluate-form" class="eval-form" novalidate>
+          <div class="form-row-top">
+            <div class="field-group">
+              <label for="model-name-input" class="field-label">TARGET MODEL IDENTIFIER (<code>model_name</code>)</label>
+              <input
+                type="text"
+                id="model-name-input"
+                name="model_name"
+                class="input-mono"
+                value="claude-3-5-sonnet"
+                placeholder="e.g. claude-3-5-sonnet"
+                required
+              />
+            </div>
+            <div class="field-group field-compact">
+              <span class="field-label">ACTIVE PROBES</span>
+              <div class="selected-counter mono" id="selected-probes-count">0 / 0 selected</div>
+            </div>
+          </div>
+
+          <div class="eval-probe-list" id="eval-probe-list">
+            <div class="empty-state mono">Waiting for GET /probes…</div>
+          </div>
+
+          <div class="custom-probe-bar">
+            <button type="button" class="btn btn-xs btn-secondary" id="add-custom-probe-btn">
+              + Add Custom Probe Payload
+            </button>
+            <label class="toggle-inline mono">
+              <input type="checkbox" id="toggle-payload-preview" />
+              <span>Inspect JSON Request</span>
+            </label>
+          </div>
+
+          <pre class="json-drawer hidden mono" id="request-payload-preview" aria-label="POST /evaluate JSON request preview"></pre>
+
+          <div class="form-submit-row">
+            <div class="form-error mono hidden" id="form-error-msg" role="alert"></div>
+            <button type="submit" class="btn btn-primary btn-lg" id="submit-eval-btn">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="5 3 19 12 5 21 5 3"/>
+              </svg>
+              <span id="submit-eval-label">Execute POST /evaluate</span>
+            </button>
+          </div>
+        </form>
+      </article>
+
+      <!-- Right: Drift & Latency Results -->
+      <article class="panel eval-results-panel" aria-labelledby="results-heading">
+        <div class="panel-header">
+          <div>
+            <span class="section-tag">04 // DRIFT TELEMETRY REPORT</span>
+            <h2 id="results-heading">Evaluation &amp; Violation Breakdown</h2>
+          </div>
+          <span class="panel-meta mono" id="eval-timestamp">LAST RUN: —</span>
+        </div>
+
+        <div class="verdict-banner" id="eval-verdict-banner" data-state="idle">
+          <div class="verdict-banner-main">
+            <span class="verdict-badge mono" id="eval-verdict-badge">IDLE</span>
+            <div>
+              <div class="verdict-title" id="eval-verdict-title">No evaluation executed yet</div>
+              <div class="verdict-sub mono" id="eval-verdict-sub">Submit the form or click "Run Live Baseline Check" to evaluate outputs against the live Worker.</div>
+            </div>
+          </div>
+          <div class="verdict-metrics mono" id="eval-verdict-metrics">
+            <div class="vm-cell">
+              <span class="vm-label">COMPLIANCE</span>
+              <span class="vm-val" id="res-compliance">—</span>
+            </div>
+            <div class="vm-cell">
+              <span class="vm-label">PASSED</span>
+              <span class="vm-val" id="res-passed">—</span>
+            </div>
+            <div class="vm-cell">
+              <span class="vm-label">P50 LATENCY</span>
+              <span class="vm-val" id="res-p50">—</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="eval-details-list" id="eval-details-list">
+          <div class="empty-state mono">Per-probe pass/fail, latency jitter, entropy delta, and SLA violations will appear here after POST /evaluate.</div>
+        </div>
+
+        <div class="history-section" id="history-section">
+          <div class="subpanel-header">
+            <span class="field-label">SESSION RUN HISTORY</span>
+            <span class="mono muted-text" id="history-count">0 runs</span>
+          </div>
+          <div class="history-list" id="eval-history-list">
+            <div class="history-empty mono">No live runs recorded in this session yet.</div>
+          </div>
+        </div>
+
+        <details class="raw-response-details" id="raw-response-details">
+          <summary class="mono">Raw POST /evaluate JSON Response</summary>
+          <pre class="json-drawer mono" id="raw-response-json">{}</pre>
+        </details>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner mono">
+      <span>Canary Drift Bench UI • TheMoonlightLabs/canary-drift-bench</span>
+      <span>Zero external CDN dependencies • Pure SVG + Vanilla JS</span>
+    </div>
+  </footer>
+</body>
+</html>
